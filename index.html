@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LUMI MONITOR - Baby Monitor</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0a0a0a;
+            color: #ffffff;
+            overflow-x: hidden;
+        }
+
+        .monochrome-ui {
+            filter: grayscale(100%);
+        }
+
+        /* 映像だけはカラーで見えるようにする */
+        .color-video {
+            filter: grayscale(0%);
+            background-color: #1a1a1a;
+            border-radius: 8px;
+            object-fit: cover;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+        }
+        
+        .status-online { background-color: #ffffff; box-shadow: 0 0 8px #fff; }
+        .status-offline { background-color: #444; }
+
+        button:active { transform: scale(0.98); }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col p-4 md:p-8">
+
+    <!-- Header -->
+    <header class="flex justify-between items-center mb-8 border-b border-white/10 pb-4">
+        <div>
+            <h1 class="text-xl tracking-widest font-light">LUMI MONITOR</h1>
+            <p class="text-[10px] text-gray-500 tracking-tighter uppercase mt-1">Local Network P2P Vision</p>
+        </div>
+        <div class="text-right">
+            <div id="status-indicator" class="flex items-center text-xs text-gray-400">
+                <span id="dot" class="status-dot status-offline"></span>
+                <span id="status-text">DISCONNECTED</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow grid grid-cols-1 lg:grid-cols-4 gap-6">
+        
+        <!-- Sidebar Controls -->
+        <div class="lg:col-span-1 space-y-6">
+            <!-- My ID Section -->
+            <div class="glass-panel p-6 rounded-2xl">
+                <h2 class="text-xs text-gray-500 uppercase tracking-widest mb-4">Your Identity</h2>
+                <div class="flex items-center justify-between bg-black/40 p-3 rounded-lg border border-white/5">
+                    <span id="my-id" class="font-mono text-sm tracking-widest">Initializing...</span>
+                    <button onclick="copyMyId()" class="text-[10px] bg-white text-black px-2 py-1 rounded hover:bg-gray-200 transition-colors">COPY</button>
+                </div>
+                <p class="text-[10px] text-gray-500 mt-3 leading-relaxed">
+                    相手にこの5文字のIDを伝えてください。
+                </p>
+            </div>
+
+            <!-- Connect Section -->
+            <div class="glass-panel p-6 rounded-2xl">
+                <h2 class="text-xs text-gray-500 uppercase tracking-widest mb-4">Connect to Peer</h2>
+                <input type="text" id="peer-id-input" placeholder="Partner's ID (5 chars)" maxlength="5" class="w-full bg-black/40 border border-white/10 rounded-lg p-3 text-sm mb-4 focus:outline-none focus:border-white/40 transition-all font-mono uppercase tracking-widest text-center">
+                <button id="connect-btn" class="w-full bg-white text-black font-semibold py-3 rounded-lg hover:bg-gray-200 transition-all text-xs tracking-widest">
+                    START MONITORING
+                </button>
+            </div>
+
+            <!-- Controls -->
+            <div class="glass-panel p-6 rounded-2xl">
+                <h2 class="text-xs text-gray-500 uppercase tracking-widest mb-4">Device Settings</h2>
+                <div class="flex flex-col space-y-3">
+                    <button id="toggle-camera" class="flex items-center justify-between text-xs text-gray-300 bg-white/5 p-3 rounded-lg hover:bg-white/10">
+                        <span>CAMERA</span>
+                        <span id="cam-status">ON</span>
+                    </button>
+                    <button id="toggle-mic" class="flex items-center justify-between text-xs text-gray-300 bg-white/5 p-3 rounded-lg hover:bg-white/10">
+                        <span>MICROPHONE</span>
+                        <span id="mic-status">ON</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Video Display Area -->
+        <div class="lg:col-span-3 space-y-6">
+            <div class="relative w-full aspect-video glass-panel rounded-3xl overflow-hidden group">
+                <!-- Placeholder / Loading -->
+                <div id="video-placeholder" class="absolute inset-0 flex flex-col items-center justify-center text-gray-600">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mb-4 opacity-20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                    <span class="text-[10px] tracking-[0.2em]">WAITING FOR CONNECTION</span>
+                </div>
+
+                <!-- Remote Video (The "Baby") -->
+                <video id="remote-video" class="color-video w-full h-full" autoplay playsinline></video>
+                
+                <!-- Overlay Label -->
+                <div class="absolute top-6 left-6 flex items-center space-x-2 bg-black/50 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/10">
+                    <span class="w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
+                    <span class="text-[10px] font-bold tracking-widest">LIVE VISION</span>
+                </div>
+
+                <!-- Local Video (Self Preview) -->
+                <div class="absolute bottom-6 right-6 w-32 md:w-48 aspect-video rounded-xl overflow-hidden border border-white/20 shadow-2xl">
+                    <video id="local-video" class="color-video w-full h-full" autoplay muted playsinline></video>
+                    <div class="absolute bottom-2 left-2 text-[8px] bg-black/60 px-1 rounded">YOU</div>
+                </div>
+            </div>
+            
+            <div id="notification-area" class="text-center">
+                <p id="msg-text" class="text-[10px] text-gray-500 uppercase tracking-widest"></p>
+            </div>
+        </div>
+    </main>
+
+    <footer class="mt-8 text-center text-[10px] text-gray-600 tracking-widest">
+        &copy; 2024 LUMI SYSTEMS. ENCRYPTED PEER-TO-PEER MONITORING.
+    </footer>
+
+    <script>
+        let peer;
+        let localStream;
+        const myIdDisplay = document.getElementById('my-id');
+        const peerIdInput = document.getElementById('peer-id-input');
+        const connectBtn = document.getElementById('connect-btn');
+        const localVideo = document.getElementById('local-video');
+        const remoteVideo = document.getElementById('remote-video');
+        const statusText = document.getElementById('status-text');
+        const statusDot = document.getElementById('dot');
+        const msgText = document.getElementById('msg-text');
+
+        // ID Generator: Creates a 5-character alphanumeric ID
+        function generateShortId(length = 5) {
+            const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+            let result = '';
+            for (let i = 0; i < length; i++) {
+                result += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return result;
+        }
+
+        // 1. Initialize Camera
+        async function initCamera() {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { width: 1280, height: 720 }, 
+                    audio: true 
+                });
+                localVideo.srcObject = localStream;
+                msgText.innerText = "Camera access granted. Ready to connect.";
+            } catch (err) {
+                console.error("Camera error:", err);
+                msgText.innerText = "Error: Camera access denied.";
+            }
+        }
+
+        // 2. Initialize PeerJS with a custom short ID
+        function initPeer() {
+            const shortId = generateShortId();
+            
+            // Note: Custom IDs may collide on public PeerServer.
+            // If collision occurs, PeerJS will fire an 'error' with type 'id-taken'.
+            peer = new Peer(shortId, {
+                debug: 2
+            });
+
+            peer.on('open', (id) => {
+                myIdDisplay.innerText = id;
+                statusText.innerText = "ID READY";
+                statusDot.className = "status-dot status-online";
+            });
+
+            peer.on('error', (err) => {
+                console.error("Peer error:", err);
+                if (err.type === 'id-taken') {
+                    // If ID taken, try again once
+                    initPeer();
+                } else {
+                    statusText.innerText = "CONNECTION ERROR";
+                    statusDot.className = "status-dot status-offline";
+                    msgText.innerText = "PeerJS Error: " + err.type;
+                }
+            });
+
+            // 3. Receive Incoming Call
+            peer.on('call', (call) => {
+                msgText.innerText = "Incoming connection...";
+                call.answer(localStream);
+                handleCall(call);
+            });
+        }
+
+        function handleCall(call) {
+            call.on('stream', (remoteStream) => {
+                remoteVideo.srcObject = remoteStream;
+                document.getElementById('video-placeholder').classList.add('hidden');
+                msgText.innerText = "Connected to partner.";
+            });
+            
+            call.on('close', () => {
+                msgText.innerText = "Connection closed.";
+                remoteVideo.srcObject = null;
+                document.getElementById('video-placeholder').classList.remove('hidden');
+            });
+        }
+
+        // 4. Start Outgoing Call
+        connectBtn.addEventListener('click', () => {
+            const remoteId = peerIdInput.value.trim().toUpperCase();
+            if (!remoteId) return;
+
+            msgText.innerText = "Attempting to connect to " + remoteId + "...";
+            const call = peer.call(remoteId, localStream);
+            handleCall(call);
+        });
+
+        // Copy ID helper
+        function copyMyId() {
+            const id = myIdDisplay.innerText;
+            if (id === 'Initializing...') return;
+            
+            const tempInput = document.createElement('input');
+            tempInput.value = id;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+            
+            const originalText = myIdDisplay.innerText;
+            myIdDisplay.innerText = "COPIED!";
+            setTimeout(() => myIdDisplay.innerText = originalText, 2000);
+        }
+
+        // Toggle Controls
+        document.getElementById('toggle-camera').addEventListener('click', () => {
+            const videoTrack = localStream.getVideoTracks()[0];
+            videoTrack.enabled = !videoTrack.enabled;
+            document.getElementById('cam-status').innerText = videoTrack.enabled ? "ON" : "OFF";
+        });
+
+        document.getElementById('toggle-mic').addEventListener('click', () => {
+            const audioTrack = localStream.getAudioTracks()[0];
+            audioTrack.enabled = !audioTrack.enabled;
+            document.getElementById('mic-status').innerText = audioTrack.enabled ? "ON" : "OFF";
+        });
+
+        // Startup
+        window.onload = () => {
+            initCamera();
+            initPeer();
+        };
+    </script>
+</body>
+</html>
